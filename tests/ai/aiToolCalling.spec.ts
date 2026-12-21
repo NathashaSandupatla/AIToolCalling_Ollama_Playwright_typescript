@@ -1,3 +1,6 @@
+//SYNTAX for TOOL CALLING
+
+
 const tools=[
 
     {

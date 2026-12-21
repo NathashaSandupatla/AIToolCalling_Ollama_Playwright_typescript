@@ -1,0 +1,90 @@
+# Playwright Ollama AI Tool Calling
+
+An end-to-end Playwright API test suite that verifies **tool/function calling** with a local **Ollama** model (`llama3.2:3b`). It validates the underlying REST helper (`UM_getPost`), sends a dynamic `USER_PROMPT` with a tool schema to Ollama, executes the requested API call, returns the result on a `role: "tool"` turn, and asserts that a non-empty final answer is produced.
+
+## What You Need to Implement / Set Up First
+
+Before running this test suite, complete the following setup:
+
+### 1. Project & Dependencies
+- Initialize a Node.js project and install Playwright Test and TypeScript Node types:
+  ```bash
+  npm init -y
+  npm install -D @playwright/test typescript @types/node
+  npx playwright install
+  ```
+- Create a `tsconfig.json` (if you don't already have one) with Node types enabled so `/// <reference types="node" />` and `node:process` resolve cleanly.
+
+### 2. Local Ollama Server & Model
+- Install [Ollama](https://ollama.com/) on your machine.
+- Pull the model configured in the test (`llama3.2:3b`):
+  ```bash
+  ollama pull llama3.2:3b
+  ```
+- Start the Ollama server (it listens on `http://localhost:11434` by default):
+  ```bash
+  ollama serve
+  ```
+- Confirm it is reachable at `http://localhost:11434/api/chat`.
+
+### 3. Playwright Configuration & Spec File
+- Create `playwright.config.ts` (you can generate one with `npm init playwright@latest`).
+- Place your test file inside your configured `testDir` (e.g., `tests/ai-tool-calling.spec.ts`).
+
+### 4. Code Components Inside the Spec
+If building from scratch, implement these four phases:
+1. **Reusable API Function (`UM_getPost`)**: Async helper using Playwright's `APIRequestContext` to call `GET https://jsonplaceholder.typicode.com/posts/{id}` and return `{ status, body }`.
+2. **Tool Schema (`UV_toolList`)**: JSON Schema describing `UM_getPost`, its purpose, and the required integer `id` parameter.
+3. **Initial LLM Request (`UV_requestBody`)**: Payload specifying `model`, `system` and `user` messages (reading `process.env.USER_PROMPT`), `tools: UV_toolList`, and `stream: false`.
+4. **Orchestration & Validation (`Verify AI Tool Calling`)**:
+   - Call `POST http://localhost:11434/api/chat`.
+   - Assert `tool_calls` contains `UM_getPost` with numeric `id === 5`.
+   - Execute `UM_getPost()` with the LLM-supplied `id` and validate status `200`.
+   - Send a follow-up `POST` containing the original messages, the assistant's tool-call message, and a `role: "tool"` message with `JSON.stringify(UV_actualToolExecution.body)`.
+   - Assert that the final `message.content` is a non-empty string.
+
+### 5. Network Access & Environment Variable
+- Ensure outbound internet access to `https://jsonplaceholder.typicode.com/posts`.
+- Set the `USER_PROMPT` environment variable before running the tool-calling test.
+
+## What This Spec Tests
+
+1. **`Verify GET Post`**
+   - Directly invokes `UM_getPost(request, UV_url, 5)` against `https://jsonplaceholder.typicode.com/posts/5`.
+   - Asserts HTTP `200`, `id === 5`, `userId === 1`, and non-empty `title` and `body`.
+
+2. **`Verify AI Tool Calling`**
+   - Reads `process.env.USER_PROMPT` and sends it to `http://localhost:11434/api/chat` with `tools: UV_toolList` (`UM_getPost`) and `stream: false`.
+   - Validates that Ollama returns a `tool_calls` entry for `UM_getPost` with numeric `id === 5`.
+   - Executes `UM_getPost` using the LLM-supplied `id` and asserts HTTP `200` and matching `id`.
+   - Posts the conversation history, assistant tool-call message, and `role: "tool"` payload back to Ollama.
+   - Asserts HTTP `200` and a non-empty string in `message.content`.
+
+## Running the Tests
+
+Pass `USER_PROMPT` when running the spec:
+
+```bash
+# macOS / Linux
+USER_PROMPT="Please retrieve the post with ID 5." npx playwright test
+
+# Windows (PowerShell)
+$env:USER_PROMPT="Please retrieve the post with ID 5."; npx playwright test
+
+# Windows (CMD)
+set USER_PROMPT=Please retrieve the post with ID 5. && npx playwright test
+```
+
+To run only one test block:
+
+```bash
+npx playwright test -g "Verify GET Post"
+USER_PROMPT="Please retrieve the post with ID 5." npx playwright test -g "Verify AI Tool Calling"
+```
+
+## Key Configuration & Notes
+
+- **Hardcoded assertion for ID `5`:** `Verify AI Tool Calling` currently asserts `expect(UV_postId).toBe(5)`. If you change `USER_PROMPT` to ask for another post ID, update that assertion (or derive it from the prompt) so the test does not fail on a valid tool call.
+- **Missing `USER_PROMPT`:** If `USER_PROMPT` is unset, `UV_prompt` is `undefined`, so set it before running the tool-calling test.
+- **Timeouts:** Test timeout is `120000` ms (`120s`), and each Ollama `request.post` call has a `50000` ms (`50s`) timeout.
+- **Arguments format:** The spec accesses `arguments.id` directly; if a model/version ever returns `arguments` as a JSON string, parse it before reading `.id`.
