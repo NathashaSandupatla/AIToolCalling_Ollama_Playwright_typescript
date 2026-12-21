@@ -1,0 +1,3 @@
+
+FOR RUnning the filed in basics folder usign the below command
+npx tsx tests/basics/objectsAndArrays.ts
